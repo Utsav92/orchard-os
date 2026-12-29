@@ -1,0 +1,506 @@
+/// Every screen of Orchard OS, drawn by Blood: wallpaper, glass, 3D icons and app layouts.
+namespace core
+
+// Image numbers, painted and uploaded by host/Art.m.
+const WALL_DARK: u32 = 1u32
+const WALL_LIGHT: u32 = 2u32
+const FIRST_ICON: u32 = 10u32
+
+fn white(a: f32) -> ui.Color { ui.Color.srgb(255u8, 255u8, 255u8, a) }
+fn black(a: f32) -> ui.Color { ui.Color.srgb(8u8, 10u8, 24u8, a) }
+fn ink(dark: bool) -> ui.Color { if dark { white(1.0) } else { black(0.94) } }
+fn soft(dark: bool) -> ui.Color { if dark { white(0.7) } else { black(0.6) } }
+fn tint() -> ui.Color { ui.Color.srgb(10u8, 132u8, 255u8, 1.0) }
+
+fn pic(n: u32) -> ui.ImageId { ui.ImageId { raw: n } }
+
+fn text_style(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
+}
+
+/// Liquid glass: a clear tinted pane with a bright lit rim and a soft shadow.
+fn glass(dark: bool, radius: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(if dark { white(0.13) } else { white(0.55) })
+        radius: radius
+        corners: .Squircle
+        border_w: 1.0
+        border: .Some(if dark { white(0.22) } else { white(0.85) })
+        glass: ui.Glass.Surface
+        glass_rim: .Some(ui.GlassRim { width: 1.0, glow_spread: 14.0, glow: 0.3, sheen: 0.9, wash: 0.12 })
+        shadow_blur: 18.0
+        shadow_dy: 8.0
+        shadow_alpha: 0.22
+    }
+}
+
+fn pane(mut v: ui.View<Msg>, dark: bool, radius: f32, pad: f32) -> ui.StyleId {
+    let s = glass(dark, radius)
+    v.style(ui.Style { pad: ui.Insets.all(pad), ..s })
+}
+
+fn app_color(a: AppInfo) -> ui.Color { ui.Color.srgb(a.r, a.g, a.b, 1.0) }
+
+/// A 3D icon with an optional name. `image` is its uploaded picture.
+fn icon(mut v: ui.View<Msg>, key: str, name: str, image: u32, size: f32, label: bool, dark: bool, move msg: Msg) {
+    let cap = text_style(mut v, 12.0, ui.FACE_MEDIUM, ink(dark))
+    v.col(key, ui.Box { w: .Fill, gap: 1.0, align: .Center }) { mut v =>
+        v.image("i", ui.Size { w: size, h: size }, pic(image))
+        if label { v.text("n", name, cap) }
+    }
+    v.on_click(msg)
+}
+
+/// A small coloured circle with a letter or two in it.
+fn badge(mut v: ui.View<Msg>, key: str, text: str, color: ui.Color, size: f32, round: bool) {
+    let back = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: color.scale_alpha(0.75), to: color, vertical: true, rim_alpha: 0.5 })
+        radius: if round { size * 0.5 } else { 10.0 }
+        corners: if round { ui.CornerShape.Circle } else { ui.CornerShape.Squircle }
+        shadow_blur: 6.0, shadow_dy: 3.0, shadow_alpha: 0.25
+    })
+    let t = text_style(mut v, size * 0.36, ui.FACE_BOLD, white(1.0))
+    v.col(key, ui.Box { w: .Fixed { pt: size }, h: .Fixed { pt: size }, align: .Center, justify: .Center, style: back }) { mut v =>
+        v.text("t", text, t)
+    }
+}
+
+/// The first one or two letters of a title, upper case.
+pub fn initials(title: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for i in 0..title.len() {
+        let c = title.byte(i)
+        let upper = if c >= 'a' && c <= 'z' { c - 32u8 } else { c }
+        if (upper >= 'A' && upper <= 'Z') || (upper >= '0' && upper <= '9') {
+            out.push_byte(upper)
+            if out.len() == 2u64 { break }
+        }
+    }
+    if out.is_empty() { out.push_byte('#') }
+    out.to_str() catch { std.Malformed { .. } => "#" }
+}
+
+fn header(mut v: ui.View<Msg>, title: str, dark: bool) {
+    let back = v.style(glass(dark, 19.0))
+    let arrow = text_style(mut v, 24.0, ui.FACE_MEDIUM, ink(dark))
+    let big = text_style(mut v, 33.0, ui.FACE_BOLD, ink(dark))
+    v.col("head", ui.Box { gap: 10.0 }) { mut v =>
+        v.col("back", ui.Box { w: .Fixed { pt: 38.0 }, h: .Fixed { pt: 38.0 }, align: .Center, justify: .Center, style: back }) { mut v =>
+            v.text("l", "‹", arrow)
+        }
+        v.on_click(.Home)
+        v.text("title", title, big)
+    }
+}
+
+/// A capsule button with centred text.
+fn pill(mut v: ui.View<Msg>, key: str, label: str, color: ui.Color, text: ui.Color, height: f32, size: f32, move msg: Msg) {
+    let face = v.style(ui.Style {
+        bg: .Some(color), radius: height * 0.5, corners: .Capsule
+        border_w: 1.0, border: .Some(white(0.3)), shadow_blur: 10.0, shadow_dy: 4.0, shadow_alpha: 0.2
+    })
+    let t = text_style(mut v, size, ui.FACE_SEMIBOLD, text)
+    v.col(key, ui.Box { h: .Fixed { pt: height }, align: .Center, justify: .Center, style: face }) { mut v =>
+        v.text("l", label, t)
+    }
+    v.on_click(msg)
+}
+
+fn lock(s: Os, mut v: ui.View<Msg>) {
+    let time = text_style(mut v, 96.0, ui.FACE_BOLD, ink(s.dark))
+    let date = text_style(mut v, 20.0, ui.FACE_SEMIBOLD, soft(s.dark))
+    let head = text_style(mut v, 15.0, ui.FACE_SEMIBOLD, ink(s.dark))
+    let body = text_style(mut v, 13.0, ui.FACE_REGULAR, soft(s.dark))
+    let note = pane(mut v, s.dark, 24.0, 14.0)
+    v.col("lock", ui.Box { h: .Fill, align: .Center, justify: .SpaceBetween, pad: ui.Insets { left: 16.0, top: s.top + 24.0, right: 16.0, bottom: s.bottom + 10.0, specified: true } }) { mut v =>
+        v.col("clock", ui.Box { align: .Center }) { mut v =>
+            v.text("date", s.date, date)
+            v.text("time", s.clock, time)
+        }
+        v.col("go", ui.Box { align: .Center, gap: 22.0 }) { mut v =>
+            v.row("note", ui.Box { gap: 12.0, align: .Center, style: note }) { mut v =>
+                v.image("i", ui.Size { w: 48.0, h: 48.0 }, pic(FIRST_ICON))
+                v.col("t", ui.Box { gap: 2.0 }) { mut v =>
+                    v.text("h", "Orchard OS", head)
+                    v.text("b", "Tap anywhere to unlock", body)
+                }
+            }
+            v.rect("bar", ui.Box { w: .Fixed { pt: 140.0 }, h: .Fixed { pt: 5.0 }, style: v.style(ui.Style { bg: .Some(ink(s.dark)), radius: 2.5, corners: .Capsule }) })
+        }
+    }
+    v.on_click(.Unlock)
+}
+
+fn widgets(s: Os, mut v: ui.View<Msg>) {
+    let box = pane(mut v, s.dark, 26.0, 14.0)
+    let small = text_style(mut v, 13.0, ui.FACE_SEMIBOLD, soft(s.dark))
+    let big = text_style(mut v, 46.0, ui.FACE_LIGHT, ink(s.dark))
+    let head = text_style(mut v, 17.0, ui.FACE_BOLD, ink(s.dark))
+    v.row("widgets", ui.Box { gap: 14.0 }) { mut v =>
+        v.col("time", ui.Box { h: .Fixed { pt: 134.0 }, gap: 4.0, justify: .Center, style: box }) { mut v =>
+            v.text_box("d", s.date, .Fill, .Hug, small)
+            v.text("t", s.clock, big)
+        }
+        v.col("sky", ui.Box { h: .Fixed { pt: 134.0 }, gap: 2.0, justify: .Center, style: box }) { mut v =>
+            v.image("i", ui.Size { w: 58.0, h: 58.0 }, pic(FIRST_ICON))
+            v.text("h", "Weather", head)
+            v.text("b", "Tap for forecast", small)
+        }
+        v.on_click(.Open(0u64))
+    }
+}
+
+/// The four system apps, on a glass shelf.
+fn dock(s: Os, mut v: ui.View<Msg>) {
+    let shelf = pane(mut v, s.dark, 38.0, 10.0)
+    let first = FIRST_ICON + apps().len().to_u32()
+    v.row("dock", ui.Box { style: shelf, gap: 4.0 }) { mut v =>
+        icon(mut v, "calc", "Calculator", first, 72.0, false, s.dark, .System(CALC))
+        icon(mut v, "notes", "Notes", first + 1u32, 72.0, false, s.dark, .System(NOTES))
+        icon(mut v, "lib", "API Library", first + 2u32, 72.0, false, s.dark, .System(LIBRARY))
+        icon(mut v, "set", "Settings", first + 3u32, 72.0, false, s.dark, .System(SETTINGS))
+    }
+}
+
+fn home(s: Os, mut v: ui.View<Msg>) {
+    let list = apps()
+    v.col("home", ui.Box { h: .Fill, gap: 8.0, pad: ui.Insets { left: 14.0, top: s.top + 6.0, right: 14.0, bottom: s.bottom - 10.0, specified: true } }) { mut v =>
+        v.scroll("grid", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
+            widgets(s, mut v)
+            let rows = (list.len() + 3u64) / 4u64
+            for r in 0..rows {
+                v.row_ix(r, ui.Box { gap: 4.0 }) { mut v =>
+                    for c in 0..4u64 {
+                        let i = r * 4u64 + c
+                        if i < list.len() {
+                            icon(mut v, list[i].name, list[i].name, FIRST_ICON + i.to_u32(), 76.0, true, s.dark, .Open(i))
+                        } else {
+                            v.col_ix(c, ui.Box { w: .Fill, h: .Fixed { pt: 1.0 } }) { _ => }
+                        }
+                    }
+                }
+            }
+        }
+        dock(s, mut v)
+    }
+}
+
+fn field_style(mut v: ui.View<Msg>, dark: bool) -> ui.StyleId {
+    let g = glass(dark, 22.0)
+    v.style(ui.Style { color: .Some(ink(dark)), pad: ui.Insets.all(12.0), font: ui.Font.sized(16.0, ui.FACE_REGULAR), corners: .Capsule, ..g })
+}
+
+fn hairline(mut v: ui.View<Msg>, i: u64, dark: bool) {
+    let line = v.style(ui.Style { bg: .Some(if dark { white(0.14) } else { black(0.1) }) })
+    v.col_ix(i, ui.Box {}) { mut v => v.rect("l", ui.Box { h: .Fixed { pt: 1.0 }, style: line }) }
+}
+
+/// Weather: a sky card with the temperature, two readings, then the week.
+fn weather(s: Os, mut v: ui.View<Msg>) {
+    if s.rows.len() < 3u64 {
+        for i in 0..s.rows.len() { article(mut v, i, s.rows[i].title, s.rows[i].sub, s.dark) }
+        return
+    }
+    let sky = v.style(ui.Style {
+        gradient: .Some(ui.Gradient { from: ui.Color.srgb(72u8, 164u8, 255u8, 1.0), to: ui.Color.srgb(34u8, 82u8, 190u8, 1.0), vertical: true, rim_alpha: 0.6 })
+        radius: 30.0, corners: .Squircle, pad: ui.Insets.all(20.0), shadow_blur: 20.0, shadow_dy: 10.0, shadow_alpha: 0.3
+    })
+    let place = text_style(mut v, 18.0, ui.FACE_SEMIBOLD, white(1.0))
+    let temp = text_style(mut v, 62.0, ui.FACE_LIGHT, white(1.0))
+    let chip = pane(mut v, s.dark, 22.0, 14.0)
+    let cap = text_style(mut v, 12.0, ui.FACE_SEMIBOLD, soft(s.dark))
+    let val = text_style(mut v, 22.0, ui.FACE_SEMIBOLD, ink(s.dark))
+    let week = pane(mut v, s.dark, 24.0, 16.0)
+    let day = text_style(mut v, 15.0, ui.FACE_SEMIBOLD, ink(s.dark))
+    let range = text_style(mut v, 14.0, ui.FACE_REGULAR, soft(s.dark))
+    v.col("hero", ui.Box { gap: 4.0, style: sky }) { mut v =>
+        v.text_box("p", s.rows[0].sub, .Fill, .Hug, place)
+        v.row("r", ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+            v.text("t", s.rows[0].title, temp)
+            v.image("i", ui.Size { w: 108.0, h: 108.0 }, pic(FIRST_ICON))
+        }
+    }
+    v.row("chips", ui.Box { gap: 12.0 }) { mut v =>
+        for i in 1u64..3u64 {
+            v.col_ix(i, ui.Box { gap: 2.0, style: chip }) { mut v =>
+                v.text("c", s.rows[i].title, cap)
+                v.text("v", s.rows[i].sub, val)
+            }
+        }
+    }
+    v.col("week", ui.Box { gap: 11.0, style: week }) { mut v =>
+        for i in 3u64..s.rows.len() {
+            if i > 3u64 { hairline(mut v, i + 100u64, s.dark) }
+            v.row_ix(i, ui.Box { align: .Center, justify: .SpaceBetween }) { mut v =>
+                v.text("d", s.rows[i].title, day)
+                v.text("r", s.rows[i].sub, range)
+            }
+        }
+    }
+}
+
+/// One glass card holding compact rows: a badge, a name and a value on the right.
+fn market(s: Os, mut v: ui.View<Msg>, color: ui.Color) {
+    let box = pane(mut v, s.dark, 26.0, 14.0)
+    let name = text_style(mut v, 16.0, ui.FACE_SEMIBOLD, ink(s.dark))
+    let value = text_style(mut v, 16.0, ui.FACE_TABULAR_MONO, ink(s.dark))
+    v.col("market", ui.Box { gap: 10.0, style: box }) { mut v =>
+        for i in 0..s.rows.len() {
+            if i > 0u64 { hairline(mut v, i + 100u64, s.dark) }
+            v.row_ix(i, ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                badge(mut v, "b", initials(s.rows[i].title), color, 36.0, true)
+                v.col("n", ui.Box {}) { mut v => v.text("t", s.rows[i].title, name) }
+                v.col("v", ui.Box { w: .Hug }) { mut v => v.text("s", s.rows[i].sub, value) }
+            }
+        }
+    }
+}
+
+/// Cards with artwork or an avatar beside the text.
+fn media(s: Os, mut v: ui.View<Msg>, color: ui.Color, round: bool) {
+    let box = pane(mut v, s.dark, 22.0, 12.0)
+    let head = text_style(mut v, 16.0, ui.FACE_SEMIBOLD, ink(s.dark))
+    let body = text_style(mut v, 13.0, ui.FACE_REGULAR, soft(s.dark))
+    for i in 0..s.rows.len() {
+        v.row_ix(i, ui.Box { gap: 12.0, align: .Center, style: box }) { mut v =>
+            badge(mut v, "b", initials(s.rows[i].title), color, 54.0, round)
+            v.col("t", ui.Box { gap: 3.0 }) { mut v =>
+                v.text_box("h", s.rows[i].title, .Fill, .Hug, head)
+                if !s.rows[i].sub.is_empty() { v.text_box("s", s.rows[i].sub, .Fill, .Hug, body) }
+            }
+        }
+    }
+}
+
+/// A glass card with a headline and wrapped text under it.
+fn article(mut v: ui.View<Msg>, i: u64, title: str, sub: str, dark: bool) {
+    let box = pane(mut v, dark, 24.0, 16.0)
+    let head = text_style(mut v, 17.0, ui.FACE_SEMIBOLD, ink(dark))
+    let body = text_style(mut v, 14.0, ui.FACE_REGULAR, soft(dark))
+    v.col_ix(i, ui.Box { gap: 6.0, style: box }) { mut v =>
+        v.text_box("h", title, .Fill, .Hug, head)
+        if !sub.is_empty() { v.text_box("b", sub, .Fill, .Hug, body) }
+    }
+}
+
+fn body_of(s: Os, mut v: ui.View<Msg>, a: AppInfo) {
+    let color = app_color(a)
+    match a.name {
+        "Weather" => weather(s, mut v)
+        "Currency" | "Crypto" | "Dogs" | "My IP" | "Food Scan" | "Name Guess" | "Sun" => market(s, mut v, color)
+        "Music" | "Books" | "Recipes" | "Drinks" | "Fruit" | "Breweries" | "Code" | "Museum" | "Colors" => media(s, mut v, color, false)
+        "People" | "Star Wars" | "Multiverse" => media(s, mut v, color, true)
+        _ => for i in 0..s.rows.len() { article(mut v, i, s.rows[i].title, s.rows[i].sub, s.dark) }
+    }
+}
+
+/// The frame every app screen shares.
+fn screen_box(s: Os) -> ui.Box {
+    ui.Box { h: .Fill, gap: 14.0, pad: ui.Insets { left: 16.0, top: s.top + 4.0, right: 16.0, bottom: s.bottom - 16.0, specified: true } }
+}
+
+fn live(s: Os, mut v: ui.View<Msg>) {
+    let list = apps()
+    if s.app >= list.len() { return }
+    let st = field_style(mut v, s.dark)
+    let wait = text_style(mut v, 15.0, ui.FACE_MEDIUM, soft(s.dark))
+    v.col("app", screen_box(s)) { mut v =>
+        header(mut v, list[s.app].name, s.dark)
+        v.row("ask", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            if !list[s.app].hint.is_empty() {
+                v.field("q", list[s.app].hint, s.query, ui.FieldSpec { h: .Fixed { pt: 46.0 }, style: st }) { move t => Msg.Query(t) }
+            }
+            v.col("go", ui.Box { w: .Fixed { pt: 92.0 } }) { mut v =>
+                pill(mut v, "b", "Load", tint(), white(1.0), 46.0, 15.0, .Submit)
+            }
+        }
+        if s.loading { v.text("wait", "Loading…", wait) }
+        v.scroll("rows", ui.Box { h: .Fill, gap: 12.0 }) { mut v => body_of(s, mut v, list[s.app]) }
+    }
+}
+
+const KEYS: str = "C/*-789+456=123.0"
+
+fn key_label(k: u8) -> str {
+    if k == '*' { return "×" }
+    if k == '/' { return "÷" }
+    if k == '-' { return "−" }
+    let i = std.bytes.of_str(KEYS)
+    for at in 0..i.len() {
+        if i[at] == k { return KEYS[at..at + 1].clone() }
+    }
+    ""
+}
+
+fn calc(s: Os, mut v: ui.View<Msg>) {
+    let display = text_style(mut v, 72.0, ui.FACE_LIGHT, ink(s.dark))
+    let keys = std.bytes.of_str(KEYS)
+    let size = (v.vp().w - 32.0 - 36.0) / 4.0
+    v.col("calc", screen_box(s)) { mut v =>
+        header(mut v, "Calculator", s.dark)
+        v.col("out", ui.Box { h: .Fill, align: .End, justify: .End }) { mut v => v.text("n", s.shown, display) }
+        for r in 0..5u64 {
+            v.row_ix(r, ui.Box { gap: 12.0 }) { mut v =>
+                for c in 0..4u64 {
+                    let at = r * 4u64 + c
+                    if at < keys.len() {
+                        let k = keys[at]
+                        let op = k == '/' || k == '*' || k == '-' || k == '+' || k == '='
+                        let face = if op { ui.Color.srgb(255u8, 149u8, 0u8, 0.95) } else if k == 'C' { white(0.6) } else if s.dark { white(0.16) } else { white(0.75) }
+                        let text = if op { white(1.0) } else if k == 'C' { black(0.95) } else { ink(s.dark) }
+                        v.col_ix(c, ui.Box { w: if at == 16u64 { ui.Sizing.Fill } else { ui.Sizing.Fixed { pt: size } } }) { mut v =>
+                            pill(mut v, "k", key_label(k), face, text, size * 0.9, 30.0, .Key(k))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn notes(s: Os, mut v: ui.View<Msg>) {
+    let st = field_style(mut v, s.dark)
+    let paper = v.style(ui.Style { bg: .Some(ui.Color.srgb(255u8, 250u8, 230u8, 1.0)), radius: 24.0, corners: .Squircle, pad: ui.Insets.all(20.0), shadow_blur: 20.0, shadow_dy: 10.0, shadow_alpha: 0.25 })
+    let body = text_style(mut v, 19.0, ui.FACE_REGULAR, black(0.92))
+    let hint = text_style(mut v, 12.0, ui.FACE_MEDIUM, black(0.68))
+    v.col("notes", screen_box(s)) { mut v =>
+        header(mut v, "Notes", s.dark)
+        v.field("n", "Write a note", s.note, ui.FieldSpec { h: .Fixed { pt: 46.0 }, style: st }) { move t => Msg.Note(t) }
+        v.col("page", ui.Box { h: .Fill, gap: 10.0, style: paper }) { mut v =>
+            v.text("d", "${s.date} · saved on this phone", hint)
+            v.scroll("all", ui.Box { h: .Fill }) { mut v => v.text_box("t", s.note, .Fill, .Hug, body) }
+        }
+    }
+}
+
+/// One line of an inset settings group.
+fn setting(mut v: ui.View<Msg>, i: u64, mark: str, color: ui.Color, title: str, sub: str, dark: bool) {
+    let head = text_style(mut v, 16.0, ui.FACE_SEMIBOLD, ink(dark))
+    let body = text_style(mut v, 13.0, ui.FACE_REGULAR, soft(dark))
+    v.row_ix(i, ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        badge(mut v, "b", mark, color, 34.0, false)
+        v.col("t", ui.Box { gap: 2.0 }) { mut v =>
+            v.text("h", title, head)
+            v.text_box("s", sub, .Fill, .Hug, body)
+        }
+    }
+}
+
+fn settings(s: Os, mut v: ui.View<Msg>) {
+    let group = pane(mut v, s.dark, 26.0, 14.0)
+    v.col("set", screen_box(s)) { mut v =>
+        header(mut v, "Settings", s.dark)
+        v.col("look", ui.Box { style: group }) { mut v =>
+            setting(mut v, 0u64, if s.dark { "D" } else { "L" }, tint(), "Appearance", if s.dark { "Dark · tap to change" } else { "Light · tap to change" }, s.dark)
+        }
+        v.on_click(.Dark)
+        v.col("about", ui.Box { style: group, gap: 12.0 }) { mut v =>
+            setting(mut v, 1u64, "OS", ui.Color.srgb(120u8, 120u8, 128u8, 1.0), "About", "Orchard OS 1.0, written in Blood. An original project, not made or endorsed by Apple.", s.dark)
+            hairline(mut v, 100u64, s.dark)
+            setting(mut v, 2u64, "${apps().len()}", ui.Color.srgb(52u8, 199u8, 89u8, 1.0), "Live apps", "Call public APIs that need no key.", s.dark)
+            hairline(mut v, 101u64, s.dark)
+            setting(mut v, 3u64, "API", ui.Color.srgb(88u8, 86u8, 214u8, 1.0), "API Library", "${s.library.len()} entries from the public-apis list.", s.dark)
+        }
+    }
+}
+
+fn library(s: Os, mut v: ui.View<Msg>) {
+    let st = field_style(mut v, s.dark)
+    let box = pane(mut v, s.dark, 22.0, 12.0)
+    let name = text_style(mut v, 16.0, ui.FACE_SEMIBOLD, ink(s.dark))
+    let about = text_style(mut v, 13.0, ui.FACE_REGULAR, soft(s.dark))
+    let violet = ui.Color.srgb(108u8, 92u8, 231u8, 1.0)
+    v.col("libr", screen_box(s)) { mut v =>
+        header(mut v, if s.category.is_empty() { "API Library" } else { s.category }, s.dark)
+        v.field("find", "Search all APIs", s.search, ui.FieldSpec { h: .Fixed { pt: 46.0 }, style: st }) { move t => Msg.Search(t) }
+        let want = std.text.ascii_lower_str(s.search)
+        v.scroll("list", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+            let shown: u64 = 0
+            if s.category.is_empty() && s.search.is_empty() {
+                let last = ""
+                let n: u64 = 0
+                for i in 0..s.library.len() {
+                    if s.library[i].cat != last {
+                        last = s.library[i].cat.clone()
+                        v.row_ix(n, ui.Box { gap: 12.0, align: .Center, style: box }) { mut v =>
+                            badge(mut v, "b", initials(last), violet, 36.0, false)
+                            v.text("c", last, name)
+                        }
+                        v.on_click(.Category(last.clone()))
+                        n += 1
+                    }
+                }
+            } else {
+                for i in 0..s.library.len() {
+                    if shown >= 60 { break }
+                    if !s.category.is_empty() && s.library[i].cat != s.category { continue }
+                    if !want.is_empty() {
+                        let hay = std.text.ascii_lower_str("${s.library[i].name} ${s.library[i].about}")
+                        if !hay.contains(want) { continue }
+                    }
+                    v.col_ix(i, ui.Box { gap: 4.0, style: box }) { mut v =>
+                        v.text("h", s.library[i].name, name)
+                        v.text_box("a", "${s.library[i].about}\nKey: ${s.library[i].auth} · tap for docs", .Fill, .Hug, about)
+                    }
+                    v.on_click(.Visit(i))
+                    shown += 1
+                }
+                if shown == 0 { v.text("none", "No matching APIs.", about) }
+            }
+        }
+    }
+}
+
+impl ui.App<Msg> for Os {
+    fn draw(s: Os, mut v: ui.View<Msg>) {
+        let size = v.vp()
+        v.stack("os", ui.Box { h: .Fill }) { mut v =>
+            v.image("wall", size, pic(if s.dark { WALL_DARK } else { WALL_LIGHT }))
+            if s.screen == LOCK { lock(s, mut v) }
+            else if s.screen == HOME { home(s, mut v) }
+            else if s.screen == APP { live(s, mut v) }
+            else if s.screen == CALC { calc(s, mut v) }
+            else if s.screen == NOTES { notes(s, mut v) }
+            else if s.screen == SETTINGS { settings(s, mut v) }
+            else { library(s, mut v) }
+        }
+    }
+
+    fn on(mut s: Os, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        apply(mut s, msg.clone())
+    }
+}
+
+test "initials come from the first letters and digits" {
+    assert initials("bitcoin") == "BI"
+    assert initials("#1 hit") == "1H"
+    assert initials("…") == "#"
+}
+
+test "every screen draws" {
+    let s = Os.new()
+    load_library(mut s, "Animals\tDogs\tDog pictures\tNo\thttps://dog.ceo")
+    for screen in [LOCK, HOME, APP, CALC, NOTES, SETTINGS, LIBRARY] {
+        s.screen = screen
+        s.rows = [Row { title: "a", sub: "b" }]
+        let v = ui.View.new<Msg>(64u64, 390.0, 750.0)
+        v.begin()
+        s.draw(mut v)
+        v.finish_build()
+        assert v.node_count() > 2
+    }
+}
+
+test "every app layout draws with data" {
+    let s = Os.new()
+    s.screen = APP
+    for i in 0..apps().len() {
+        s.app = i
+        s.rows = [Row { title: "a", sub: "b" }, Row { title: "c", sub: "d" }, Row { title: "e", sub: "f" }, Row { title: "g", sub: "h" }]
+        let v = ui.View.new<Msg>(256u64, 390.0, 750.0)
+        v.begin()
+        s.draw(mut v)
+        v.finish_build()
+        assert v.node_count() > 4
+    }
+}

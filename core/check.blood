@@ -1,0 +1,20 @@
+/// Developer check: `blood run core.main -- APP FILE` prints the rows an app would show for a
+/// saved reply, and `blood run core.main` lists each app with its default request.
+namespace core
+
+pub fn main() fails { std.sys.IoError } {
+    provide { std.sys.Host } {
+        let a = std.os.args()
+        if a.len() < 2 {
+            for app in apps() { std.sys.Stdio.write_out("${app.name}\t${url_for(app, app.default)}\n")? }
+        } else {
+            let body = std.sys.Fs.read(a[1])?
+            if a[0] == "Weather" {
+                if forecast_url(body) is .Some(found) { std.sys.Stdio.write_out("URL\t${found.1}\n")? }
+            } else {
+                let rows = parse(a[0], body)
+                std.sys.Stdio.write_out("${rows.len()}\t${rows[0].title}\t${rows[0].sub}\n")?
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "core"
+    version: "0.1.0"
+    ffi: Ffi { symbols: ["blood_ios_*", "orchard_*", "blood_ui_*", "@indirect"] }
+    deps: [Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }, Dep { name: "ui.tokens", source: .Blood }]
+}

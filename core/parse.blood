@@ -1,0 +1,269 @@
+/// Turns each API's JSON into rows of text for the screen.
+namespace core
+
+pub struct Row { title: str, sub: str }
+
+fn row(title: str, sub: str) -> Row { Row { title: title.clone(), sub: sub.clone() } }
+
+/// A value as readable text: strings unquoted, numbers and booleans as written, the first
+/// element of an array. Objects and null give nothing.
+fn text_of(c: std.json.Cursor) -> str fails { std.json.Bad } {
+    let raw = c.raw()?
+    if raw.len() == 0 { return "" }
+    let first = raw[0]
+    if first == '"' { return c.as_str()? }
+    if first == '[' {
+        let items = c
+        if items.next_elem()? is .Some(e) {
+            let r = e.raw()?
+            if r.len() > 0 && r[0] == '"' { return e.as_str()? }
+            if r.len() > 0 && r[0] != '[' && r[0] != '{' { return std.text.from_utf8_slice(r) catch { std.Malformed { .. } => "" } }
+        }
+        return ""
+    }
+    if first == '{' || first == 'n' { return "" }
+    std.text.from_utf8_slice(raw) catch { std.Malformed { .. } => "" }
+}
+
+/// A copy of the member `key` of the object in `src`.
+fn child(src: [u8], key: str) -> Option<Vec<u8>> fails { std.json.Bad } {
+    if src.len() == 0 || src[0] != '{' { return .None }
+    let obj = std.json.Cursor.new(src)
+    let want = std.bytes.of_str(key)
+    while obj.next_field()? is .Some(f) {
+        if same(f.key_raw, want) {
+            let v = f.value.raw()?
+            return .Some(v.to_vec())
+        }
+    }
+    .None
+}
+
+fn same(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0..a.len() {
+        if a[i] != b[i] { return false }
+    }
+    true
+}
+
+/// A copy of the value at a dot path such as `current.temperature_2m`, or nothing.
+fn at_path(c: std.json.Cursor, path: str) -> Option<Vec<u8>> fails { std.json.Bad } {
+    let raw = c.raw()?
+    let cur: Vec<u8> = raw.to_vec()
+    if path.is_empty() { return .Some(cur) }
+    let keys = path.split(".")
+    for i in 0..keys.len() {
+        let .Some(next) = child(cur, keys[i])? else { return .None }
+        cur = next
+    }
+    .Some(cur)
+}
+
+fn get(c: std.json.Cursor, path: str) -> str fails { std.json.Bad } {
+    let .Some(v) = at_path(c, path)? else { return "" }
+    text_of(std.json.Cursor.new(v))?
+}
+
+/// One row per element of the array at `list`. `title` is a key path ("" for the element
+/// itself); `subs` are comma-separated key paths shown underneath.
+fn rows_from(c: std.json.Cursor, list: str, title: str, subs: str, mut out: Vec<Row>) fails { std.json.Bad } {
+    let .Some(items_bytes) = at_path(c, list)? else { return }
+    let items = std.json.Cursor.new(items_bytes)
+    let raw = items.raw()?
+    if raw.len() == 0 || raw[0] != '[' { return }
+    while items.next_elem()? is .Some(e) {
+        if out.len() >= 40 { return }
+        let t = get(e, title)?
+        let parts: Vec<str> = []
+        let keys = subs.split(",")
+        for k in keys {
+            if k.is_empty() { continue }
+            let v = get(e, k)?
+            if !v.is_empty() { parts.push(v) }
+        }
+        if !t.is_empty() { out.push(row(t, std.text.join(parts, " · "))) }
+    }
+}
+
+/// One row per non-empty field of the object at `path`.
+fn fields_from(c: std.json.Cursor, path: str, mut out: Vec<Row>) fails { std.json.Bad } {
+    let .Some(obj_bytes) = at_path(c, path)? else { return }
+    let obj = std.json.Cursor.new(obj_bytes)
+    let raw = obj.raw()?
+    if raw.len() == 0 || raw[0] != '{' { return }
+    while obj.next_field()? is .Some(f) {
+        if out.len() >= 60 { return }
+        let k = std.text.from_utf8_slice(f.key_raw) catch { std.Malformed { .. } => "" }
+        let v = text_of(f.value)?
+        out.push(row(k.replace("_", " "), v))
+    }
+}
+
+/// The HTML codes Open Trivia puts in its text.
+fn plain(t: str) -> str {
+    t.replace("&quot;", "\"").replace("&#039;", "'").replace("&rsquo;", "'").replace("&ldquo;", "\"").replace("&rdquo;", "\"").replace("&eacute;", "é").replace("&amp;", "&")
+}
+
+fn parse_json(app: str, c: std.json.Cursor, mut out: Vec<Row>) fails { std.json.Bad } {
+    match app {
+        "Currency" => fields_from(c, "rates", mut out)?
+        "Crypto" => {
+            let obj = c
+            while obj.next_field()? is .Some(f) {
+                let k = std.text.from_utf8_slice(f.key_raw) catch { std.Malformed { .. } => "" }
+                out.push(row(k, "USD ${get(f.value, "usd")?}"))
+            }
+        }
+        "Books" => rows_from(c, "docs", "title", "author_name", mut out)?
+        "Dictionary" => {
+            let entries = c
+            while entries.next_elem()? is .Some(entry) {
+                let .Some(meanings_bytes) = at_path(entry, "meanings")? else { continue }
+    let meanings = std.json.Cursor.new(meanings_bytes)
+                while meanings.next_elem()? is .Some(m) {
+                    let part = get(m, "partOfSpeech")?
+                    let .Some(defs_bytes) = at_path(m, "definitions")? else { continue }
+    let defs = std.json.Cursor.new(defs_bytes)
+                    while defs.next_elem()? is .Some(d) {
+                        if out.len() >= 20 { return }
+                        out.push(row(part, get(d, "definition")?))
+                    }
+                }
+            }
+        }
+        "Synonyms" => rows_from(c, "", "word", "", mut out)?
+        "News" => rows_from(c, "hits", "title", "author,points", mut out)?
+        "Space" => rows_from(c, "results", "title", "news_site,summary", mut out)?
+        "Quakes" => rows_from(c, "features", "properties.title", "properties.place", mut out)?
+        "Holidays" => rows_from(c, "", "name", "date", mut out)?
+        "Postcode" => rows_from(c, "places", "place name", "state,latitude,longitude", mut out)?
+        "Recipes" => rows_from(c, "meals", "strMeal", "strArea,strCategory,strInstructions", mut out)?
+        "Drinks" => rows_from(c, "drinks", "strDrink", "strGlass,strInstructions", mut out)?
+        "Fruit" => rows_from(c, "", "name", "family,nutritions.calories", mut out)?
+        "Food Scan" => fields_from(c, "product", mut out)?
+        "Trivia" => {
+            rows_from(c, "results", "question", "correct_answer", mut out)?
+            for i in 0..out.len() {
+                out[i] = row(plain(out[i].title), plain(out[i].sub))
+            }
+        }
+        "Jokes" => {
+            let .Some(jokes_bytes) = at_path(c, "jokes")? else { return }
+    let jokes = std.json.Cursor.new(jokes_bytes)
+            while jokes.next_elem()? is .Some(j) {
+                let one = get(j, "joke")?
+                if one.is_empty() { out.push(row(get(j, "setup")?, get(j, "delivery")?)) }
+                else { out.push(row(one, get(j, "category")?)) }
+            }
+        }
+        "Quotes" => rows_from(c, "", "q", "a", mut out)?
+        "Advice" => fields_from(c, "slip", mut out)?
+        "Cat Facts" => rows_from(c, "data", "fact", "", mut out)?
+        "Dogs" => fields_from(c, "message", mut out)?
+        "Pokedex" => {
+            out.push(row(get(c, "name")?, "Number ${get(c, "id")?}"))
+            out.push(row("Height / weight", "${get(c, "height")?} / ${get(c, "weight")?}"))
+            rows_from(c, "types", "type.name", "", mut out)?
+            rows_from(c, "abilities", "ability.name", "", mut out)?
+        }
+        "Star Wars" => rows_from(c, "results", "name", "birth_year,height,mass", mut out)?
+        "Multiverse" => rows_from(c, "results", "name", "species,status", mut out)?
+        "People" => rows_from(c, "results", "name.first", "name.last,location.country,email", mut out)?
+        "Sun" => fields_from(c, "results", mut out)?
+        "Countries" => {
+            let pages = c
+            let _ = pages.next_elem()?
+            if pages.next_elem()? is .Some(list) { rows_from(list, "", "name", "capitalCity,region.value,incomeLevel.value", mut out)? }
+        }
+        "Breweries" => rows_from(c, "", "name", "brewery_type,city,country", mut out)?
+        "Museum" => rows_from(c, "departments", "displayName", "", mut out)?
+        "Colors" => rows_from(c, "colors", "name.value", "hex.value,rgb.value", mut out)?
+        "Music" => rows_from(c, "results", "trackName", "artistName,collectionName", mut out)?
+        "Code" => rows_from(c, "items", "full_name", "stargazers_count,description", mut out)?
+        _ => fields_from(c, "", mut out)?
+    }
+}
+
+/// Rows for app `app` from a response body. Bad or empty data says so instead of failing.
+pub fn parse(app: str, body: [u8]) -> Vec<Row> {
+    let out: Vec<Row> = []
+    let ok = true
+    parse_json(app, std.json.Cursor.new(body), mut out) catch { std.json.Bad { .. } => { ok = false } }
+    if !ok { out.push(row("Unreadable reply", "The service sent data this app does not understand.")) }
+    else if out.is_empty() { out.push(row("No results", "Try another search.")) }
+    out
+}
+
+/// Geocoder reply to (place name, forecast URL), or nothing when the city is unknown.
+pub fn forecast_url(body: [u8]) -> Option<(str, str)> {
+    geo(std.json.Cursor.new(body)) catch { std.json.Bad { .. } => .None }
+}
+
+fn geo(c: std.json.Cursor) -> Option<(str, str)> fails { std.json.Bad } {
+    let .Some(results_bytes) = at_path(c, "results")? else { return .None }
+    let results = std.json.Cursor.new(results_bytes)
+    let .Some(first) = results.next_elem()? else { return .None }
+    let lat = get(first, "latitude")?
+    let lon = get(first, "longitude")?
+    let place = "${get(first, "name")?}, ${get(first, "country")?}"
+    .Some((place, "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=temperature_2m,wind_speed_10m,relative_humidity_2m&daily=temperature_2m_max,temperature_2m_min&timezone=auto"))
+}
+
+/// The forecast as rows: now, then each day.
+pub fn weather_rows(place: str, body: [u8]) -> Vec<Row> {
+    let out: Vec<Row> = []
+    forecast(place, std.json.Cursor.new(body), mut out) catch { std.json.Bad { .. } => { out.push(row("Unreadable reply", "")) } }
+    out
+}
+
+fn forecast(place: str, c: std.json.Cursor, mut out: Vec<Row>) fails { std.json.Bad } {
+    out.push(row("${get(c, "current.temperature_2m")?}°C", place))
+    out.push(row("Wind", "${get(c, "current.wind_speed_10m")?} km/h"))
+    out.push(row("Humidity", "${get(c, "current.relative_humidity_2m")?}%"))
+    let .Some(days_bytes) = at_path(c, "daily.time")? else { return }
+    let days = std.json.Cursor.new(days_bytes)
+    let .Some(hi_bytes) = at_path(c, "daily.temperature_2m_max")? else { return }
+    let hi = std.json.Cursor.new(hi_bytes)
+    let .Some(lo_bytes) = at_path(c, "daily.temperature_2m_min")? else { return }
+    let lo = std.json.Cursor.new(lo_bytes)
+    while days.next_elem()? is .Some(d) {
+        let .Some(h) = hi.next_elem()? else { break }
+        let .Some(l) = lo.next_elem()? else { break }
+        out.push(row(text_of(d)?, "High ${text_of(h)?}°  Low ${text_of(l)?}°"))
+    }
+}
+
+test "a list reply becomes titled rows" {
+    let r = parse("Books", std.bytes.of_str("{\"docs\":[{\"title\":\"Dune\",\"author_name\":[\"Frank Herbert\"]}]}"))
+    assert r.len() == 1
+    assert r[0].title == "Dune"
+    assert r[0].sub == "Frank Herbert"
+}
+
+test "numbers and nested keys are shown" {
+    let r = parse("Currency", std.bytes.of_str("{\"rates\":{\"EUR\":0.9}}"))
+    assert r[0].title == "EUR"
+    assert r[0].sub == "0.9"
+    let p = parse("People", std.bytes.of_str("{\"results\":[{\"name\":{\"first\":\"A\",\"last\":\"B\"}}]}"))
+    assert p[0].sub == "B"
+}
+
+test "bad and empty replies are explained" {
+    assert parse("Books", std.bytes.of_str("<html>"))[0].title == "Unreadable reply"
+    assert parse("Books", std.bytes.of_str("{\"docs\":[]}"))[0].title == "No results"
+}
+
+test "weather goes through the geocoder" {
+    let .Some(found) = forecast_url(std.bytes.of_str("{\"results\":[{\"name\":\"Pune\",\"country\":\"India\",\"latitude\":18.5,\"longitude\":73.8}]}")) else { assert false
+        return }
+    assert found.0 == "Pune, India"
+    assert found.1.contains("latitude=18.5")
+    assert forecast_url(std.bytes.of_str("{}")).is_none()
+}
+
+test "trivia text is readable" {
+    let r = parse("Trivia", std.bytes.of_str("{\"results\":[{\"question\":\"Who said &quot;hi&quot;?\",\"correct_answer\":\"A &amp; B\"}]}"))
+    assert r[0].title == "Who said \"hi\"?"
+    assert r[0].sub == "A & B"
+}

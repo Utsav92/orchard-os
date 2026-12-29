@@ -1,0 +1,229 @@
+/// Orchard OS: the state of the phone and what each tap does.
+namespace core
+
+pub const LOCK: u8 = 0u8
+pub const HOME: u8 = 1u8
+pub const APP: u8 = 2u8
+pub const CALC: u8 = 3u8
+pub const NOTES: u8 = 4u8
+pub const SETTINGS: u8 = 5u8
+pub const LIBRARY: u8 = 6u8
+
+pub struct Entry { cat: str, name: str, about: str, auth: str, url: str }
+
+pub enum Msg {
+    Unlock
+    Home
+    Open(u64)
+    System(u8)
+    Query(str)
+    Submit
+    Note(str)
+    Dark
+    Key(u8)
+    Search(str)
+    Category(str)
+    Visit(u64)
+}
+
+pub struct Os {
+    screen: u8 = 0u8
+    dark: bool = true
+    clock: str = ""
+    date: str = ""
+    app: u64 = 0u64
+    query: str = ""
+    rows: Vec<Row> = []
+    loading: bool = false
+    place: str = ""
+    /// A URL the host has not fetched yet.
+    want: str = ""
+    /// Which request a reply belongs to. Older replies are dropped.
+    ticket: u64 = 0u64
+    /// A web page the host should open.
+    link: str = ""
+    note: str = ""
+    library: Vec<Entry> = []
+    category: str = ""
+    search: str = ""
+    shown: str = "0"
+    total: f64 = 0.0
+    op: u8 = 0u8
+    fresh: bool = true
+    dirty: bool = false
+    /// Screen areas under the status bar and home indicator, in points.
+    top: f32 = 62.0
+    bottom: f32 = 34.0
+}
+
+pub fn Os.new() -> Os { Os {} }
+
+fn request(mut s: Os) {
+    let list = apps()
+    if s.app >= list.len() { return }
+    let url = url_for(list[s.app], s.query)
+    s.want = url
+    s.ticket += 1
+    s.loading = true
+    s.place = ""
+    s.rows.clear()
+}
+
+pub fn open(mut s: Os, i: u64) {
+    let list = apps()
+    if i >= list.len() { return }
+    s.screen = APP
+    s.app = i
+    s.query = list[i].default.clone()
+    request(mut s)
+}
+
+/// A reply from the host for request `ticket`.
+pub fn deliver(mut s: Os, ticket: u64, ok: bool, body: [u8]) {
+    if ticket != s.ticket || !s.loading { return }
+    let list = apps()
+    let name = list[s.app].name.clone()
+    s.loading = false
+    if !ok {
+        s.rows.clear()
+        s.rows.push(Row { title: "Could not connect", sub: "The service is offline, busy or refused the search." })
+        return
+    }
+    if name == "Weather" && s.place.is_empty() {
+        if forecast_url(body) is .Some(found) {
+            s.place = found.0.clone()
+            s.want = found.1.clone()
+            s.loading = true
+        } else {
+            s.rows = parse("Weather", std.bytes.of_str("{}"))
+        }
+        return
+    }
+    if name == "Weather" { s.rows = weather_rows(s.place, body) }
+    else { s.rows = parse(name, body) }
+}
+
+/// The catalog as tab-separated lines: category, name, description, auth, link.
+pub fn load_library(mut s: Os, tsv: str) {
+    s.library.clear()
+    let lines = tsv.lines()
+    for i in 0..lines.len() {
+        let f = lines[i].split("\t")
+        if f.len() < 5 { continue }
+        s.library.push(Entry { cat: f[0].clone(), name: f[1].clone(), about: f[2].clone(), auth: f[3].clone(), url: f[4].clone() })
+    }
+}
+
+fn number(t: str) -> f64 {
+    std.num.parse_f64(t) catch { std.Malformed { .. } => 0.0 }
+}
+
+/// Calculator keys: digits, '.', '+', '-', '*', '/', '=', 'C'.
+pub fn press(mut s: Os, k: u8) {
+    if (k >= '0' && k <= '9') || k == '.' {
+        if s.fresh { s.shown = if k == '.' { "0." } else { "" }; s.fresh = false; if k == '.' { return } }
+        if k == '.' && s.shown.contains(".") { return }
+        if s.shown.len() >= 12 { return }
+        if s.shown == "0" && k != '.' { s.shown = "" }
+        s.shown.push(digit(k))
+        return
+    }
+    if k == 'C' { s.shown = "0"; s.total = 0.0; s.op = 0u8; s.fresh = true; return }
+    let now = number(s.shown)
+    if !s.fresh || s.op == 0u8 {
+        if s.op == '+' { s.total += now }
+        else if s.op == '-' { s.total -= now }
+        else if s.op == '*' { s.total *= now }
+        else if s.op == '/' { s.total /= now }
+        else { s.total = now }
+    }
+    s.op = if k == '=' { 0u8 } else { k }
+    s.shown = tidy(s.total)
+    s.fresh = true
+}
+
+fn tidy(n: f64) -> str {
+    let t = "$n"
+    if t.ends_with(".0") { t[0..t.len() - 2].clone() } else { t }
+}
+
+fn digit(k: u8) -> str {
+    let all = "0123456789"
+    if k == '.' { return "." }
+    let i = (k - '0').to_u64()
+    all[i..i + 1].clone()
+}
+
+/// What is saved between launches: a theme flag, then the note.
+pub fn snapshot(s: Os) -> str {
+    let flag = if s.dark { "D" } else { "L" }
+    "$flag${s.note}"
+}
+
+pub fn restore(mut s: Os, saved: str) {
+    if saved.is_empty() { return }
+    s.dark = saved.byte(0) != 'L'
+    s.note = saved[1..saved.len()].clone()
+}
+
+pub fn apply(mut s: Os, move msg: Msg) {
+    match move msg {
+        .Unlock => s.screen = HOME
+        .Home => {
+            if s.screen == LIBRARY && (!s.category.is_empty() || !s.search.is_empty()) {
+                s.category = ""
+                s.search = ""
+            } else {
+                s.screen = HOME
+                s.loading = false
+                s.want = ""
+            }
+        }
+        .Open(i) => open(mut s, i)
+        .System(screen) => s.screen = screen
+        .Query(q) => s.query = q
+        .Submit => request(mut s)
+        .Note(text) => { s.note = text; s.dirty = true }
+        .Dark => { s.dark = !s.dark; s.dirty = true }
+        .Key(k) => press(mut s, k)
+        .Search(text) => s.search = text
+        .Category(c) => s.category = c
+        .Visit(i) => if i < s.library.len() { s.link = s.library[i].url.clone() }
+    }
+}
+
+test "opening an app asks for its data and drops stale replies" {
+    let s = Os.new()
+    apply(mut s, .Open(1u64))
+    assert s.want.starts_with("https://api.frankfurter.app")
+    let old = s.ticket
+    apply(mut s, .Submit)
+    deliver(mut s, old, true, std.bytes.of_str("{}"))
+    assert s.loading
+    deliver(mut s, s.ticket, false, std.bytes.of_str(""))
+    assert s.rows[0].title == "Could not connect"
+}
+
+test "the calculator chains operations" {
+    let s = Os.new()
+    for k in std.bytes.of_str("12+3*2=") { press(mut s, k) }
+    assert s.shown == "30"
+}
+
+test "theme and note survive a restart" {
+    let s = Os.new()
+    apply(mut s, .Dark)
+    apply(mut s, .Note("milk"))
+    let t = Os.new()
+    restore(mut t, snapshot(s))
+    assert !t.dark
+    assert t.note == "milk"
+}
+
+test "the library loads and opens a link" {
+    let s = Os.new()
+    load_library(mut s, "Animals\tDogs\tDog pictures\tNo\thttps://dog.ceo\nbad line")
+    assert s.library.len() == 1
+    apply(mut s, .Visit(0u64))
+    assert s.link == "https://dog.ceo"
+}

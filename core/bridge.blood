@@ -1,0 +1,153 @@
+/// The C functions the iPhone host calls. Each takes the handle `blood_ios_open` returned.
+namespace core
+
+const EV_KEY: u32 = 7u32
+const EV_PREEDIT: u32 = 15u32
+const EV_COMMIT: u32 = 16u32
+const ENTER: i32 = 13
+
+pub struct Phone { surface: ui.ios.Surface<Msg>, os: Os }
+
+fn copy_out(text: str, mut out: [u8]) -> u64 {
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
+    bytes.len()
+}
+
+fn string(bytes: [u8]) -> str {
+    std.text.from_utf8_slice(bytes) catch { std.Malformed { .. } => "" }
+}
+
+@export("blood_ios_open")
+pub fn open_phone(saved: [u8]) -> u64 {
+    let os = Os.new()
+    restore(mut os, string(saved))
+    let phone = Phone { surface: ui.ios.Surface.new<Msg>(512u64, ui.tokens.Theme.Dark), os: move os }
+    match move std.hot.try_box_new(move phone) {
+        .Ok(h) => h
+        .Err(_) => 0u64
+    }
+}
+
+@export("blood_ios_close")
+pub fn close_phone(h: u64) { let _ = std.hot.try_box_drop<Phone>(h) }
+
+/// The iPhone keyboard reports the whole field, so select everything and type over it. The
+/// focused field then sends its own message.
+fn typed(mut p: Phone, h: u64, text: str) {
+    let all = ui.engine.HostEvent { kind: ui.ios.EV_SELECT, mods: 0u32, a: 0, b: 1048576, t_ns: 0u64 }
+    ui.ios.route(mut p.surface.window, mut p.os, all)
+    p.surface.window.input(mut p.os, ui.Input.Commit { text: text.clone(), composed: false })
+}
+
+fn step(mut p: Phone, h: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, text: [u8]) needs { ui.WindowHost } {
+    if kind == EV_PREEDIT {
+        // Wait for the finished text.
+    } else if kind == EV_COMMIT {
+        typed(mut p, h, string(text))
+    } else if kind == EV_KEY && a == ENTER && p.os.screen == APP {
+        apply(mut p.os, .Submit)
+        p.surface.window.invalidate()
+    } else {
+        let ev = ui.engine.HostEvent { kind: kind, mods: mods, a: a, b: b, t_ns: t_ns }
+        ui.ios.route(mut p.surface.window, mut p.os, ev)
+    }
+    p.surface.frame(p.os, h)
+}
+
+/// Feeds one input event, then draws. Returns the request bits for the host.
+@export("blood_ios_event")
+pub fn event(h: u64, kind: u32, mods: u32, a: i32, b: i32, t_ns: u64, reduce_motion: u32, text: [u8]) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Phone>(h) else { return 0u32 }
+    provide { ui.WindowHost } { step(mut p, h, kind, mods, a, b, t_ns, text) }
+    let dirty = p.os.dirty
+    p.os.dirty = false
+    let bits = p.surface.requests(0u32, dirty)
+    let _ = std.hot.try_box_put(h, move p)
+    bits
+}
+
+@export("blood_ios_snapshot")
+pub fn save(h: u64, mut out: [u8]) -> u64 {
+    let .Some(p) = std.hot.try_box_take<Phone>(h) else { return 0u64 }
+    let n = copy_out(snapshot(p.os), mut out)
+    let _ = std.hot.try_box_put(h, move p)
+    n
+}
+
+/// Copies the URL waiting to be fetched and returns its length, or 0. `ticket` gets its number.
+@export("orchard_take")
+pub fn take(h: u64, mut out: [u8], mut ticket: u64) -> u64 {
+    let .Some(p) = std.hot.try_box_take<Phone>(h) else { return 0u64 }
+    let n = if p.os.want.is_empty() { 0u64 } else { copy_out(p.os.want, mut out) }
+    if n > 0u64 && n <= out.len() {
+        ticket = p.os.ticket
+        p.os.want = ""
+    }
+    let _ = std.hot.try_box_put(h, move p)
+    n
+}
+
+@export("orchard_deliver")
+pub fn answer(h: u64, ticket: u64, ok: u32, body: [u8]) {
+    let .Some(p) = std.hot.try_box_take<Phone>(h) else { return }
+    deliver(mut p.os, ticket, ok != 0u32, body)
+    p.surface.window.invalidate()
+    let _ = std.hot.try_box_put(h, move p)
+}
+
+/// Copies a web page the user asked to open and returns its length, or 0.
+@export("orchard_link")
+pub fn link(h: u64, mut out: [u8]) -> u64 {
+    let .Some(p) = std.hot.try_box_take<Phone>(h) else { return 0u64 }
+    let n = if p.os.link.is_empty() { 0u64 } else { copy_out(p.os.link, mut out) }
+    if n <= out.len() { p.os.link = "" }
+    let _ = std.hot.try_box_put(h, move p)
+    n
+}
+
+@export("orchard_library")
+pub fn catalog(h: u64, tsv: [u8]) {
+    let .Some(p) = std.hot.try_box_take<Phone>(h) else { return }
+    load_library(mut p.os, string(tsv))
+    p.surface.window.invalidate()
+    let _ = std.hot.try_box_put(h, move p)
+}
+
+@export("orchard_clock")
+pub fn set_clock(h: u64, time: [u8], date: [u8]) {
+    let .Some(p) = std.hot.try_box_take<Phone>(h) else { return }
+    let now = string(time)
+    if now != p.os.clock {
+        p.os.clock = now
+        p.os.date = string(date)
+        p.surface.window.invalidate()
+    }
+    let _ = std.hot.try_box_put(h, move p)
+}
+
+/// One line per icon for the host to paint: name, symbol, colour. Apps first, then the dock.
+@export("orchard_icons")
+pub fn icons(mut out: [u8]) -> u64 {
+    let text = ""
+    for a in apps() { text.push("${a.name}\t${a.symbol}\t${hex(a.r)}${hex(a.g)}${hex(a.b)}\n") }
+    text.push("Calculator\tplus.forwardslash.minus\t2C3040\nNotes\tnote.text\tF5B301\n")
+    text.push("API Library\tsquare.grid.2x2.fill\t5856D6\nSettings\tgearshape.fill\t8E8E93\n")
+    copy_out(text, mut out)
+}
+
+fn hex(byte: u8) -> str {
+    let digits = "0123456789ABCDEF"
+    let out = std.bytes.Bytes.new()
+    out.push_byte(digits.byte((byte / 16u8).to_u64()))
+    out.push_byte(digits.byte((byte % 16u8).to_u64()))
+    out.to_str() catch { std.Malformed { .. } => "00" }
+}
+
+@export("orchard_dark")
+pub fn is_dark(h: u64) -> u32 {
+    let .Some(p) = std.hot.try_box_take<Phone>(h) else { return 1u32 }
+    let dark = if p.os.dark { 1u32 } else { 0u32 }
+    let _ = std.hot.try_box_put(h, move p)
+    dark
+}

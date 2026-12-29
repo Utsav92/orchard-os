@@ -1,0 +1,20 @@
+build/
+__pycache__/
+# Of the bundled Blood UI package, only what the iOS host compiles is published.
+host/blood_ui/**
+!host/blood_ui/LICENSE
+!host/blood_ui/ui_clips.h
+!host/blood_ui/ui_host_abi.h
+!host/blood_ui/ui_host_abi_gen.h
+!host/blood_ui/ios/
+!host/blood_ui/ios/BloodViewController.h
+!host/blood_ui/ios/BloodViewController.m
+!host/blood_ui/mac/
+!host/blood_ui/mac/metal_mac.m
+!host/blood_ui/mac/ui_abi.h
+!host/blood_ui/mac/ui_types.h
+!host/blood_ui/mac/shaders_msl.h
+!host/blood_ui/mac/shaders_metallib.inc
+!host/blood_ui/mac/shaders.metallib
+!host/blood_ui/mac/shaders.metal.inc
+!host/blood_ui/mac/ui_types.metal.inc

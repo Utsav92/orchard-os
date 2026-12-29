@@ -1,0 +1,83 @@
+/// The live apps: one row of data per app, plus how to build its URL.
+namespace core
+
+pub struct AppInfo { name: str, symbol: str, r: u8, g: u8, b: u8, url: str, hint: str, default: str }
+
+fn info(name: str, symbol: str, r: u8, g: u8, b: u8, url: str, hint: str, default: str) -> AppInfo {
+    AppInfo { name: name.clone(), symbol: symbol.clone(), r: r, g: g, b: b, url: url.clone(), hint: hint.clone(), default: default.clone() }
+}
+
+/// Every live app. `{q}` in a URL is replaced by the escaped search text.
+pub fn apps() -> Vec<AppInfo> {
+    let a: Vec<AppInfo> = []
+    a.push(info("Weather", "cloud.sun.fill", 52u8, 152u8, 219u8, "https://geocoding-api.open-meteo.com/v1/search?count=1&name={q}", "City", "London"))
+    a.push(info("Currency", "dollarsign.circle.fill", 39u8, 174u8, 96u8, "https://api.frankfurter.app/latest?from={q}", "Base code", "USD"))
+    a.push(info("Crypto", "bitcoinsign.circle.fill", 230u8, 126u8, 34u8, "https://api.coingecko.com/api/v3/simple/price?vs_currencies=usd&ids={q}", "Coin ids", "bitcoin,ethereum,solana"))
+    a.push(info("Books", "book.fill", 160u8, 100u8, 60u8, "https://openlibrary.org/search.json?limit=15&fields=title,author_name&q={q}", "Title or author", "dune"))
+    a.push(info("Dictionary", "character.book.closed.fill", 142u8, 68u8, 173u8, "https://api.dictionaryapi.dev/api/v2/entries/en/{q}", "Word", "orchard"))
+    a.push(info("Synonyms", "textformat.abc", 108u8, 92u8, 231u8, "https://api.datamuse.com/words?max=20&ml={q}", "Meaning", "happy"))
+    a.push(info("News", "newspaper.fill", 231u8, 76u8, 60u8, "https://hn.algolia.com/api/v1/search?hitsPerPage=15&tags=front_page&query={q}", "Filter", ""))
+    a.push(info("Space", "sparkles", 44u8, 62u8, 80u8, "https://api.spaceflightnewsapi.net/v4/articles/?limit=12&search={q}", "Filter", ""))
+    a.push(info("Quakes", "waveform.path.ecg", 192u8, 57u8, 43u8, "https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/4.5_week.geojson", "", ""))
+    a.push(info("Holidays", "calendar", 220u8, 50u8, 90u8, "https://date.nager.at/api/v3/NextPublicHolidays/{q}", "Country code", "US"))
+    a.push(info("Postcode", "mappin.and.ellipse", 22u8, 160u8, 133u8, "https://api.zippopotam.us/us/{q}", "US ZIP", "90210"))
+    a.push(info("My IP", "network", 41u8, 128u8, 185u8, "https://ipapi.co/json/", "", ""))
+    a.push(info("Recipes", "fork.knife", 243u8, 156u8, 18u8, "https://www.themealdb.com/api/json/v1/1/search.php?s={q}", "Dish", "pasta"))
+    a.push(info("Drinks", "wineglass.fill", 155u8, 50u8, 120u8, "https://www.thecocktaildb.com/api/json/v1/1/search.php?s={q}", "Drink", "lemon"))
+    a.push(info("Fruit", "leaf.fill", 76u8, 175u8, 80u8, "https://www.fruityvice.com/api/fruit/all", "", ""))
+    a.push(info("Food Scan", "barcode", 80u8, 80u8, 90u8, "https://world.openfoodfacts.org/api/v2/product/{q}.json?fields=product_name,brands,nutriscore_grade", "Barcode", "3017620422003"))
+    a.push(info("Trivia", "questionmark.circle.fill", 90u8, 80u8, 200u8, "https://opentdb.com/api.php?amount=8", "", ""))
+    a.push(info("Jokes", "face.smiling.fill", 241u8, 196u8, 15u8, "https://v2.jokeapi.dev/joke/Any?safe-mode&amount=5", "", ""))
+    a.push(info("Quotes", "quote.bubble.fill", 100u8, 100u8, 120u8, "https://zenquotes.io/api/quotes", "", ""))
+    a.push(info("Advice", "lightbulb.fill", 250u8, 170u8, 30u8, "https://api.adviceslip.com/advice", "", ""))
+    a.push(info("Activity", "figure.run", 46u8, 204u8, 113u8, "https://bored-api.appbrewery.com/random", "", ""))
+    a.push(info("Cat Facts", "cat.fill", 180u8, 130u8, 90u8, "https://catfact.ninja/facts?limit=8", "", ""))
+    a.push(info("Dogs", "dog.fill", 165u8, 105u8, 60u8, "https://dog.ceo/api/breeds/list/all", "", ""))
+    a.push(info("Pokedex", "circle.circle.fill", 214u8, 48u8, 49u8, "https://pokeapi.co/api/v2/pokemon/{q}", "Name or number", "pikachu"))
+    a.push(info("Star Wars", "moon.stars.fill", 30u8, 30u8, 40u8, "https://swapi.dev/api/people/?search={q}", "Character", "sky"))
+    a.push(info("Multiverse", "atom", 0u8, 150u8, 136u8, "https://rickandmortyapi.com/api/character/?name={q}", "Character", "rick"))
+    a.push(info("Name Guess", "person.fill.questionmark", 120u8, 120u8, 130u8, "https://api.agify.io/?name={q}", "First name", "alex"))
+    a.push(info("People", "person.2.fill", 52u8, 120u8, 246u8, "https://randomuser.me/api/?results=10", "", ""))
+    a.push(info("Sun", "sunrise.fill", 255u8, 149u8, 0u8, "https://api.sunrise-sunset.org/json?formatted=0&{q}", "lat=..&lng=..", "lat=51.5&lng=-0.12"))
+    a.push(info("Countries", "globe", 0u8, 122u8, 200u8, "https://api.worldbank.org/v2/country/{q}?format=json", "Country code", "in"))
+    a.push(info("Breweries", "mug.fill", 170u8, 120u8, 30u8, "https://api.openbrewerydb.org/v1/breweries?per_page=12&by_city={q}", "City", "portland"))
+    a.push(info("Museum", "building.columns.fill", 130u8, 40u8, 40u8, "https://collectionapi.metmuseum.org/public/collection/v1/departments", "", ""))
+    a.push(info("Colors", "paintpalette.fill", 175u8, 82u8, 222u8, "https://www.thecolorapi.com/scheme?count=8&hex={q}", "Hex", "34C759"))
+    a.push(info("Music", "music.note", 250u8, 45u8, 72u8, "https://itunes.apple.com/search?media=music&limit=15&term={q}", "Artist or song", "jazz"))
+    a.push(info("Code", "chevron.left.forwardslash.chevron.right", 36u8, 41u8, 47u8, "https://api.github.com/search/repositories?sort=stars&per_page=12&q={q}", "Search repos", "language:swift"))
+    a
+}
+
+/// Percent-escapes user text. Keeps the separators some URLs need.
+pub fn escape(q: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let hex = "0123456789ABCDEF"
+    for i in 0..q.len() {
+        let c = q.byte(i)
+        if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == ',' || c == ':' || c == '=' || c == '&' {
+            out.push_byte(c)
+        } else {
+            out.push_byte('%')
+            out.push_byte(hex.byte((c / 16u8).to_u64()))
+            out.push_byte(hex.byte((c % 16u8).to_u64()))
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => "" }
+}
+
+/// The request for app `i` with search text `q`. Only `=` and `&` users keep those bytes.
+pub fn url_for(a: AppInfo, q: str) -> str {
+    let e = escape(q.trim())
+    let safe = if a.name == "Sun" { e } else { e.replace("&", "%26").replace("=", "%3D") }
+    a.url.replace("{q}", safe)
+}
+
+test "search text is escaped" {
+    assert escape("new york") == "new%20york"
+    let w = info("X", "s", 0u8, 0u8, 0u8, "https://x/?q={q}", "", "")
+    assert url_for(w, "a&b=c") == "https://x/?q=a%26b%3Dc"
+}
+
+test "every live app has a secure URL" {
+    for a in apps() { assert a.url.starts_with("https://") }
+}
