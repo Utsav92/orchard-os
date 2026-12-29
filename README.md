@@ -3,6 +3,12 @@
 An iPhone-style home screen and apps, written in Blood 0.0.26 and run in the iOS simulator.
 An original project: not made or endorsed by Apple, and not a replacement for iOS. It is one app.
 
+## Demo
+
+[![Watch the demo](demo/poster.jpg)](demo/OrchardOS_demo.mp4)
+
+77 seconds. Input was scripted and most loading waits are cut.
+
 ## Run
 
     ./build.sh          # builds and launches on the first iPhone simulator
