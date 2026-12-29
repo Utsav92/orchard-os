@@ -58,3 +58,7 @@ Trim times in `tools/make_demo.py` match one recording; check them after re-reco
 - `host/catalog.tsv`: derived from public-apis, MIT (`host/catalog-LICENSE`).
 
 Requires Blood 0.0.26, Xcode and an iOS simulator.
+
+## License
+
+MIT (`LICENSE`). Bundled third-party files keep their own notices (see Credits).
